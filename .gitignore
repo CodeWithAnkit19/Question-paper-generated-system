@@ -4,3 +4,13 @@ linear-algebra-backup.json
 *.log
 atlas-test.js
 tls-test.js
+
+# Temporary development files
+.vscode/
+check-db.js
+dataset-check.js
+inspect-questions.js
+
+# Python cache
+__pycache__/
+*.pyc
