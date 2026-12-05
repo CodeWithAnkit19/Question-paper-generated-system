@@ -983,6 +983,25 @@
                 Write clearly and include any necessary conditions or context.
               </p>
             </div>
+            <div class="field" style="margin-bottom: 20px;">
+  <button type="button" class="btn btn-primary" id="predictDifficultyBtn">
+    Predict Difficulty (ML)
+  </button>
+
+  <div id="mlPredictionResult"
+       class="notice info"
+       role="status"
+       aria-live="polite"
+       style="margin-top: 12px;">
+  </div>
+
+  <button type="button"
+          class="btn hidden"
+          id="applyPredictionBtn"
+          style="margin-top: 8px;">
+    Apply ML Prediction
+  </button>
+</div>
 
             <div id="mcqArea" class="mcq-area">
               <div class="mcq-heading">
@@ -1169,6 +1188,16 @@
     const saveBtn = document.getElementById("saveBtn");
     const mcqArea = document.getElementById("mcqArea");
     const correctAnswer = document.getElementById("correctAnswer");
+    const predictDifficultyBtn =
+  document.getElementById("predictDifficultyBtn");
+
+const mlPredictionResult =
+  document.getElementById("mlPredictionResult");
+
+const applyPredictionBtn =
+  document.getElementById("applyPredictionBtn");
+
+let predictedDifficulty = "";
 
     const field = (id) => document.getElementById(id);
 
@@ -1239,6 +1268,84 @@
       }, 0);
     });
 
+    predictDifficultyBtn.addEventListener("click", async () => {
+  const question = field("questionText").value.trim();
+  const marks = Number(field("marks").value);
+
+  if (!question) {
+    showNotice("Please enter a question before ML prediction.", "error");
+    return;
+  }
+
+  if (!Number.isFinite(marks) || marks < 1 || marks > 100) {
+    showNotice("Enter valid marks between 1 and 100.", "error");
+    return;
+  }
+
+  const selectedType = getQuestionType();
+
+  const questionType =
+    selectedType === "MCQ" ? "mcq" : "short answer";
+
+  predictDifficultyBtn.disabled = true;
+  predictDifficultyBtn.textContent = "Predicting...";
+
+  mlPredictionResult.className = "notice show info";
+  mlPredictionResult.textContent = "ML model is analyzing the question...";
+
+  applyPredictionBtn.classList.add("hidden");
+  predictedDifficulty = "";
+
+  try {
+    const response = await fetch("http://127.0.0.1:5001/predict", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        question,
+        questionType,
+        marks
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || "ML prediction failed.");
+    }
+
+    predictedDifficulty = data.predictedDifficulty;
+
+    mlPredictionResult.className = "notice show success";
+    mlPredictionResult.textContent =
+      "ML Prediction: " + predictedDifficulty +
+      " | Confidence: " + data.confidence + "%";
+
+    applyPredictionBtn.classList.remove("hidden");
+
+  } catch (error) {
+    mlPredictionResult.className = "notice show error";
+    mlPredictionResult.textContent =
+      error.message || "Unable to connect to ML service.";
+  } finally {
+    predictDifficultyBtn.disabled = false;
+    predictDifficultyBtn.textContent = "Predict Difficulty (ML)";
+  }
+});
+
+applyPredictionBtn.addEventListener("click", () => {
+  if (!predictedDifficulty) return;
+
+  field("difficulty").value = predictedDifficulty;
+  updateSummary();
+
+  mlPredictionResult.textContent =
+    "ML prediction applied: " + predictedDifficulty +
+    ". You can still change it manually.";
+
+  applyPredictionBtn.classList.add("hidden");
+});
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
 
@@ -1293,7 +1400,7 @@
         subjectCode: field("subjectCode").value.trim(),
         unit,
         topic,
-        type,
+        questionType: type,
         difficulty,
         marks,
         question,
