@@ -1925,20 +1925,25 @@ Return only the required JSON object.
             },
             signal: controller.signal,
             body: JSON.stringify({
-                model: "qwen2.5:3b",
-                format: "json",
-                messages: [
-                    {
-                        role: "system",
-                        content: systemPrompt
-                    },
-                    {
-                        role: "user",
-                        content: retryPrompt
-                    }
-                ],
-                stream: false
-            })
+    model: "qwen2.5:3b",
+    keep_alive: "10m",
+    format: "json",
+    options: {
+        temperature: 0.5,
+        repeat_penalty: 1.1
+    },
+    messages: [
+        {
+            role: "system",
+            content: systemPrompt
+        },
+        {
+            role: "user",
+            content: retryPrompt
+        }
+    ],
+    stream: false
+})
         });
 
         if (!response.ok) {

@@ -551,6 +551,9 @@ button:disabled { opacity: .6; cursor: not-allowed; }
                 <button class="btn" id="jsonBtn">⇩ Download JSON</button>
                 <button class="btn" id="txtBtn">⇩ Download TXT</button>
                 <button class="btn" id="printBtn">▣ Print Paper</button>
+                <button class="btn btn-primary" id="mlPredictionBtn" type="button" disabled>
+    🧠 View ML Predictions
+</button>
                 <button class="btn" id="editBtn">✎ Edit Questions</button>
                 <button class="btn btn-green" id="saveBtn">▣ Save Paper</button>
             </div>
@@ -614,6 +617,33 @@ button:disabled { opacity: .6; cursor: not-allowed; }
         </div>
     </div>
 </div>
+
+<div class="modal-backdrop" id="mlPredictionModal">
+    <div class="modal" style="max-width:850px; max-height:85vh; overflow-y:auto;">
+        <div class="modal-head">
+            <h2>🧠 ML Difficulty Analysis</h2>
+            <button class="btn" id="closeMLModalBtn" type="button">✕ Close</button>
+        </div>
+
+        <p class="section-description">
+            Machine Learning predicted difficulty for each AI-generated question.
+        </p>
+
+        <div id="mlSummary" class="ml-summary"></div>
+
+        <div id="mlPredictionList"></div>
+
+        <div class="actions">
+            <button class="btn btn-primary" id="downloadMLReportBtn" type="button">
+                ⇩ Download ML Report
+            </button>
+            <button class="btn" id="closeMLModalBtn2" type="button">
+                Close
+            </button>
+        </div>
+    </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <div class="modal-backdrop" id="instructionsModal">
@@ -853,6 +883,7 @@ function renderPaper() {
             const item = document.createElement("div");
             item.className = "paper-question";
 
+
             const options = Array.isArray(q.options) ? q.options : [];
             const optionsHTML = options.length ? `
                 <div class="mcq-options">${options.map((option, i) => {
@@ -940,6 +971,58 @@ function normalizeQuestion(q, type, marks) {
     };
 }
 
+async function predictQuestionDifficulty(question) {
+    try {
+        const response = await fetch("http://127.0.0.1:5001/predict", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                question: question.question,
+                questionType: question.type,
+                marks: question.marks
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error("ML prediction request failed.");
+        }
+
+        const result = await response.json();
+
+        if (!result.success) {
+            throw new Error("ML prediction unsuccessful.");
+        }
+
+        return {
+            mlDifficulty: result.predictedDifficulty,
+            mlConfidence: result.confidence,
+            mlProbabilities: result.probabilities
+        };
+    } catch (error) {
+        console.error("ML prediction error:", error);
+        return {
+            mlDifficulty: null,
+            mlConfidence: null,
+            mlProbabilities: null
+        };
+    }
+}
+
+async function predictBatchDifficulty(questions) {
+    return Promise.all(
+        questions.map(async question => {
+            const prediction = await predictQuestionDifficulty(question);
+
+            return {
+                ...question,
+                ...prediction
+            };
+        })
+    );
+}
+
 async function generatePaper() {
     const d = collectPaperData();
     const pattern = getPattern();
@@ -962,6 +1045,7 @@ async function generatePaper() {
     generatedQuestions = [];
     lastPaperData = null;
     renderPaper();
+$("mlPredictionBtn").disabled = true;
 
     try {
         let done = 0;
@@ -979,12 +1063,12 @@ async function generatePaper() {
                 const normalized = list
                     .map(q => normalizeQuestion(q, t.label, t.marks))
                     .filter(Boolean);
-
+const predictedQuestions = await predictBatchDifficulty(normalized);
                 if (normalized.length < batch) {
                     throw new Error(`${t.label}: requested ${batch} questions but received ${normalized.length}. Try again or check the AI server.`);
                 }
 
-                generatedQuestions.push(...normalized.slice(0, batch));
+                generatedQuestions.push(...predictedQuestions.slice(0, batch));
                 done += batch;
                 remaining -= batch;
                 renderPaper();
@@ -994,6 +1078,7 @@ async function generatePaper() {
         lastPaperData = collectPaperData();
         setStatus(`Success! Generated ${generatedQuestions.length} questions. Review the paper and use the export buttons.`, "success");
         notify("AI question paper generated successfully.", "success");
+        $("mlPredictionBtn").disabled = generatedQuestions.length === 0;
     } catch (error) {
         console.error("PaperForge generation error:", error);
         setStatus(error.message || "Question generation failed. Check the server.", "error");
@@ -1218,8 +1303,109 @@ function downloadTXT() {
         new Blob([buildTextPaper()], {type: "text/plain;charset=utf-8"})
     );
 }
+function downloadMLReport() {
+    if (!generatedQuestions.length) {
+        notify("No generated questions available.", "error");
+        return;
+    }
 
+    const easy = generatedQuestions.filter(q => q.mlDifficulty === "Easy").length;
+    const medium = generatedQuestions.filter(q => q.mlDifficulty === "Medium").length;
+    const hard = generatedQuestions.filter(q => q.mlDifficulty === "Hard").length;
+
+    let report = "PAPERFORGE - ML DIFFICULTY PREDICTION REPORT\n";
+    report += "============================================\n\n";
+    report += `Subject: ${lastPaperData?.subject || "N/A"}\n`;
+    report += `Total Questions: ${generatedQuestions.length}\n`;
+    report += `Easy: ${easy}\n`;
+    report += `Medium: ${medium}\n`;
+    report += `Hard: ${hard}\n\n`;
+    report += "QUESTION-WISE PREDICTIONS\n";
+    report += "-------------------------\n\n";
+
+    generatedQuestions.forEach((q, index) => {
+        report += `Question ${index + 1}: ${q.question}\n`;
+        report += `Type: ${q.type || "N/A"}\n`;
+        report += `Marks: ${Number(q.marks) || 0}\n`;
+        report += `Predicted Difficulty: ${q.mlDifficulty || "Unavailable"}\n`;
+        report += `Confidence: ${q.mlConfidence == null ? "N/A" : Number(q.mlConfidence).toFixed(2) + "%"}\n\n`;
+    });
+
+    const blob = new Blob([report], {
+        type: "text/plain;charset=utf-8"
+    });
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "PaperForge-ML-Prediction-Report.txt";
+    link.click();
+URL.revokeObjectURL(url);
+notify("ML report downloaded successfully.", "success");
+}
+
+function openMLPredictionModal() {
+    if (!generatedQuestions || generatedQuestions.length === 0) {
+        notify("Please generate a question paper first.", "error");
+        return;
+    }
+
+    const questions = generatedQuestions;
+
+    const easy = questions.filter(q => q.mlDifficulty === "Easy").length;
+    const medium = questions.filter(q => q.mlDifficulty === "Medium").length;
+    const hard = questions.filter(q => q.mlDifficulty === "Hard").length;
+    const unavailable = questions.length - easy - medium - hard;
+
+    $("mlSummary").innerHTML = `
+        <div class="summary-card">
+            <h3>Total Questions</h3>
+            <strong>${questions.length}</strong>
+        </div>
+        <div class="summary-card">
+            <h3>Easy</h3>
+            <strong>${easy}</strong>
+        </div>
+        <div class="summary-card">
+            <h3>Medium</h3>
+            <strong>${medium}</strong>
+        </div>
+        <div class="summary-card">
+            <h3>Hard</h3>
+            <strong>${hard}</strong>
+        </div>
+        <div class="summary-card">
+            <h3>Unavailable</h3>
+            <strong>${unavailable}</strong>
+        </div>
+    `;
+
+    $("mlPredictionList").innerHTML = questions.map((q, index) => {
+        const difficulty = q.mlDifficulty || "Not Available";
+        const confidence = Number.isFinite(Number(q.mlConfidence))
+            ? `${Number(q.mlConfidence).toFixed(2)}%`
+            : "N/A";
+
+        return `
+            <div class="question-card">
+                <h4>Question ${index + 1}</h4>
+                <p>${escapeHTML(q.question || "")}</p>
+                <p><strong>Predicted Difficulty:</strong> ${escapeHTML(difficulty)}</p>
+                <p><strong>Confidence:</strong> ${confidence}</p>
+            </div>
+        `;
+    }).join("");
+
+    $("mlPredictionModal").classList.add("open");
+}
+
+
+function closeMLPredictionModal() {
+    $("mlPredictionModal").classList.remove("open");
+}
 function openEditor() {
+ 
     if (!requireGeneratedPaper()) return;
     const list = $("editorList");
     list.innerHTML = "";
@@ -1331,6 +1517,18 @@ $("printBtn").addEventListener("click", () => {
 $("editBtn").addEventListener("click", openEditor);
 $("saveBtn").addEventListener("click", savePaper);
 $("closeEditBtn").addEventListener("click", closeEditor);
+$("mlPredictionBtn").addEventListener("click", openMLPredictionModal);
+
+$("closeMLModalBtn").addEventListener("click", closeMLPredictionModal);
+$("closeMLModalBtn2").addEventListener("click", closeMLPredictionModal);
+
+$("downloadMLReportBtn").addEventListener("click", downloadMLReport);
+
+$("mlPredictionModal").addEventListener("click", event => {
+    if (event.target === $("mlPredictionModal")) {
+        closeMLPredictionModal();
+    }
+});
 $("cancelEditsBtn").addEventListener("click", closeEditor);
 $("applyEditsBtn").addEventListener("click", applyEdits);
 $("zoomInBtn").addEventListener("click", () => changeZoom(10));
